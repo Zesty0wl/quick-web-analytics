@@ -50,8 +50,10 @@ app.get("/js/:file{.+\\.js}", (c) => serveCompatScript(c.req.raw, c.env, c.req.p
 // The QWA tracker and its endpoint (public; bypassed in Cloudflare Access).
 app.options("/e", () => corsPreflight());
 app.post("/e", (c) => handleQwaEvent(c.req.raw, c.env, c.executionCtx));
+// /t.js is normally served as a static asset without running the Worker (run_worker_first excludes it); this route only
+// answers for a deployment whose wrangler config still sends every request to the Worker.
 app.get("/t.js", async (c) => {
-  const asset = await c.env.ASSETS.fetch(new URL("/_tracker/t.js", c.req.url));
+  const asset = await c.env.ASSETS.fetch(new URL("/t.js", c.req.url));
   if (!asset.ok) return c.text("Not found", 404);
   return new Response(asset.body, {
     headers: {
@@ -102,7 +104,6 @@ app.get("/oauth/authorize", async (c) => {
 });
 app.route("/api", api);
 app.get("/_compat/*", (c) => c.text("Not found", 404));
-app.get("/_tracker/*", (c) => c.text("Not found", 404));
 // Vite's build output: file names carry a content hash, so browsers may keep them for good and never re-check.
 app.get("/assets/*", async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);
