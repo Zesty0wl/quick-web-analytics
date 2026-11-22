@@ -122,6 +122,37 @@ describe("QWA tracker", () => {
     expect(eng[0].body.e).toBe(7000);
   });
 
+  it("holds small changes from later tab switches until the page view's final report", () => {
+    const p = page();
+    const show = () => {
+      Object.defineProperty(p.win.document, "visibilityState", { value: "visible", configurable: true });
+      p.win.document.dispatchEvent(new p.win.Event("visibilitychange"));
+    };
+    p.clock.now += 7000;
+    hide(p.win); // the first report goes straight away
+    show();
+    p.clock.now += 3000;
+    hide(p.win); // 3s more: held
+    show();
+    p.clock.now += 4000;
+    hide(p.win); // 7s more in all: still held
+    expect(p.sent.filter((s) => s.body.n === "engagement")).toHaveLength(1);
+    p.win.dispatchEvent(new p.win.Event("pagehide"));
+    const eng = p.sent.filter((s) => s.body.n === "engagement");
+    expect(eng.map((s) => s.body.e)).toEqual([7000, 7000]);
+  });
+
+  it("sends a later report straight away once there's a lot more engaged time", () => {
+    const p = page();
+    p.clock.now += 2000;
+    hide(p.win);
+    Object.defineProperty(p.win.document, "visibilityState", { value: "visible", configurable: true });
+    p.win.document.dispatchEvent(new p.win.Event("visibilitychange"));
+    p.clock.now += 20_000;
+    hide(p.win);
+    expect(p.sent.filter((s) => s.body.n === "engagement").map((s) => s.body.e)).toEqual([2000, 20_000]);
+  });
+
   it("counts hash routes in hash mode", () => {
     const p = page("https://example.com/app#/a", { "data-hash": "" });
     p.win.location.hash = "#/b";
@@ -203,7 +234,9 @@ describe("QWA tracker", () => {
       const before = p.sent.length;
       Object.defineProperty(p.win.document, "visibilityState", { value: "visible", configurable: true });
       p.win.__deliver("event", [{ interactionId: 3, name: "keydown", duration: 200, startTime: 100, processingStart: 150, processingEnd: 250, target: p.win.document.body }]);
-      hide(p.win);
+      hide(p.win); // new vitals alone wait for the page view's final report
+      expect(p.sent.slice(before).filter((s) => s.body.wv?.i)).toHaveLength(0);
+      p.win.dispatchEvent(new p.win.Event("pagehide"));
       const first = p.sent.slice(before).find((s) => s.body.n === "engagement")!.body;
       expect(first.sd).toBe(0);
       expect(first.wv.i).toBe(200);

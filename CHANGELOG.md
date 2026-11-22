@@ -17,6 +17,9 @@ All notable changes to Quick Web Analytics. Dates are UTC. Database changes ship
   - An open site page recounts its headline numbers at most once a minute and its sections every 5 minutes while events arrive (was every 10 and 30 seconds). The realtime panel still updates within 2 seconds.
   - The overview polls every 60 seconds (was 30), and tabs polling the same view within 15 seconds share one answer.
   - Sites write changed days to R2 every 15 minutes (was 5). Reports are unaffected: they read unwritten events straight from the site's Durable Object.
+- **The tracker script never runs the Worker.** `/t.js` is now a plain static asset (`run_worker_first` excludes it), so loading it is free. It used to cost one Worker request per page load.
+  - **Upgrade note:** in `apps/worker/wrangler.jsonc`, change `"run_worker_first": true` to `"run_worker_first": ["/*", "!/t.js"]`, as in `wrangler.example.jsonc`. With the old setting, `/t.js` is still served, through the Worker as before.
+- **Fewer engagement reports.** A page view reports its engaged time, scroll depth and Web Vitals when the tab is first hidden, then again only when there's a lot more to say: 15 more seconds of engaged time, or 25 points more scroll depth. Smaller changes wait for the page view's final report, when the page is left or an SPA navigation starts a new one. Each tab switch used to send a report, about 2.8 per page view. A page that's discarded in the background without a final report loses at most those small changes.
 - **Timings in every answer.** Each query's `meta` now says how it was answered (`source`: `summary`, `split` or `direct`) and what it cost (`perf`: DuckDB time, R2 reads, cache hits, files loaded, whether DuckDB had to start). Add `?direct=1` to `/api/sites/<id>/batch` or `/query` to answer straight from the events, for comparison.
 
 ### Changed

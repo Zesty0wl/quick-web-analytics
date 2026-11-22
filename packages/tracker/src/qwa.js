@@ -78,7 +78,15 @@
   function pauseEngagement() {
     if (engagedSince !== null) { engagedMs += Date.now() - engagedSince; engagedSince = null; }
   }
-  function flushEngagement() {
+  // Each report is a request (a billed one, on Cloudflare), so a page view sends one when the tab is first hidden, then
+  // only when there's a lot more to say (REPORT_MS more engaged time or REPORT_SCROLL more scroll depth). Smaller
+  // changes wait for the page view's final report, when the page is left or an SPA navigation starts a new one.
+  // Tab switching used to send a report every time, about 2.8 per page view.
+  var REPORT_MS = 15000;
+  var REPORT_SCROLL = 25;
+  var reported = false; // this page view has sent a report
+
+  function flushEngagement(final) {
     pauseEngagement();
     maxScroll = Math.max(maxScroll, scrollDepth());
     // Increments only (the server sums engaged time); skip if nothing changed since the last report,
@@ -86,13 +94,15 @@
     var wv = JSON.stringify(vit);
     var vitalsChanged = wv !== "{}" && wv !== sentVitals;
     var engaged = engagedMs >= 1000 || maxScroll > sentScroll;
-    if (engagementUrl && (engaged || vitalsChanged)) {
-      // A report only for new vitals carries no scroll depth, so it doesn't weigh in the scroll average twice.
-      send({ s: site, n: "engagement", u: engagementUrl, sd: engaged ? maxScroll : 0, e: engagedMs, h: hashMode ? 1 : undefined, pv: pv, wv: vit });
-      sentScroll = maxScroll;
-      sentVitals = wv;
-      engagedMs = 0;
-    }
+    if (!engagementUrl || !(engaged || vitalsChanged)) return;
+    // Not worth a request yet: keep counting (engagedMs and maxScroll carry over to the next report).
+    if (final !== true && reported && engagedMs < REPORT_MS && maxScroll - sentScroll < REPORT_SCROLL) return;
+    // A report only for new vitals carries no scroll depth, so it doesn't weigh in the scroll average twice.
+    send({ s: site, n: "engagement", u: engagementUrl, sd: engaged ? maxScroll : 0, e: engagedMs, h: hashMode ? 1 : undefined, pv: pv, wv: vit });
+    reported = true;
+    sentScroll = maxScroll;
+    sentVitals = wv;
+    engagedMs = 0;
   }
 
   // ---- Web Vitals, per page view ----
@@ -188,7 +198,8 @@
     if (ignored()) { if (opts.callback) opts.callback(); return; }
     var url = opts.url || opts.u || pageUrl();
     if (name === "pageview") {
-      if (engagementUrl) { flushEngagement(); hardLoad = false; }
+      if (engagementUrl) { flushEngagement(true); hardLoad = false; }
+      reported = false;
       newPageVitals();
       if (hardLoad && navEntry && navEntry.responseStart > 0) vit.t = since(navEntry.responseStart);
       engagementUrl = url;
@@ -236,11 +247,11 @@
   }
 
   d.addEventListener("visibilitychange", function () {
-    if (d.visibilityState === "hidden") flushEngagement(); else startEngagement();
+    if (d.visibilityState === "hidden") flushEngagement(false); else startEngagement();
   });
   w.addEventListener("blur", pauseEngagement);
   w.addEventListener("focus", startEngagement);
-  w.addEventListener("pagehide", flushEngagement);
+  w.addEventListener("pagehide", function () { flushEngagement(true); });
   w.addEventListener("scroll", function () { maxScroll = Math.max(maxScroll, scrollDepth()); }, { passive: true });
 
   // ---- clicks: outbound links, downloads, tagged elements ----
