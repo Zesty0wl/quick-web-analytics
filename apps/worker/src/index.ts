@@ -15,20 +15,16 @@ export { Scheduler } from "./do/scheduler";
 
 const app = new Hono<{ Bindings: Env }>();
 
-// The hourly jobs run on the Scheduler's alarm, which re-arms itself. Make sure it's armed, once per isolate.
-let schedulerChecked = false;
+// The hourly jobs run on the Scheduler's alarm, which re-arms itself. The cron triggers (one of them hourly) make sure
+// it's armed, so the chain restarts within the hour if it ever stops. This used to run once per Worker isolate on the
+// request path, which cost a Durable Object request every time an isolate started: thousands a day on a busy
+// instance, for a check that only needs to happen now and then.
 const ensureScheduler = (env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) => {
-  if (schedulerChecked || !env.SCHEDULER) return;
-  schedulerChecked = true;
+  if (!env.SCHEDULER) return;
   ctx.waitUntil(env.SCHEDULER.get(env.SCHEDULER.idFromName("global")).ensure().catch((e) => {
-    schedulerChecked = false;
     console.error("scheduler ensure failed", e);
   }));
 };
-app.use("*", async (c, next) => {
-  ensureScheduler(c.env, c.executionCtx);
-  await next();
-});
 
 const isIngestHost = (env: Env, host: string) =>
   env.INGEST_HOSTS.split(",").map((h) => h.trim().toLowerCase()).includes(host.toLowerCase());

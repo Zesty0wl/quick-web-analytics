@@ -30,7 +30,9 @@
   // CHANGE: the hostname for the dashboard, tracker and API. It must be on a zone in your Cloudflare account.
   "routes": [{ "pattern": "analytics.example.com", "custom_domain": true }],
   "workers_dev": false,
-  "triggers": { "crons": ["5 0 * * *", "30 3 * * *"] },
+  // 00:05 rotates the visitor salts; 03:30 compacts, rolls up and checks for anomalies. All three, including the
+  // hourly one, make sure the hourly-jobs alarm (src/do/scheduler.ts) is armed.
+  "triggers": { "crons": ["5 0 * * *", "30 3 * * *", "17 * * * *"] },
   "vars": {
     // Plausible-compatible ingestion (optional, for migrating existing Plausible snippets):
     // extra hostnames that only serve /js/* and /api/event, comma-separated. Leave empty if you don't need it.
