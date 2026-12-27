@@ -28,6 +28,10 @@ All notable changes to Quick Web Analytics. Dates are UTC. Database changes ship
 
 - **Unique visitors over a range are the sum of each local day's visitors** on the standard reports, as the overview already counted them. A visitor active either side of midnight on a site whose timezone isn't UTC now counts once in each day. In testing this moved totals by under 0.2%.
 
+### Fixed
+
+- **Google Search data for subdomains.** A site such as `blog.example.com` with no Search Console property of its own now uses the `example.com` domain property, showing only the subdomain's pages. It used to say no property was connected.
+
 ### Added
 
 - **More date ranges: 24H and All.** The range picker is now Today · 24H · 7D · 30D · 90D · 12M · All.

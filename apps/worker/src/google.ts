@@ -167,8 +167,25 @@ export async function propertyFor(env: Env, site: Site): Promise<string | null> 
   const list = await gscProperties(env);
   if (site.gsc_property) return list.includes(site.gsc_property) ? site.gsc_property : null;
   const d = site.domain.toLowerCase();
-  const candidates = [`sc-domain:${d}`, `https://${d}/`, `https://www.${d}/`, `http://${d}/`, `http://www.${d}/`];
-  return candidates.find((c) => list.includes(c)) ?? null;
+  return matchProperty(d, list);
+}
+
+/**
+ * The property that covers a domain: its own, else a parent's domain property (sc-domain:example.com also holds
+ * blog.example.com). searchAnalytics narrows a parent's figures to the site's own pages.
+ */
+export function matchProperty(domain: string, list: string[]): string | null {
+  const own = [`sc-domain:${domain}`, `https://${domain}/`, `https://www.${domain}/`, `http://${domain}/`, `http://www.${domain}/`];
+  const labels = domain.split(".");
+  const parents = labels.slice(1, -1).map((_, i) => `sc-domain:${labels.slice(i + 1).join(".")}`);
+  return [...own, ...parents].find((c) => list.includes(c)) ?? null;
+}
+
+/** The regular expression (RE2) for the pages a report covers, or null for the whole property. */
+export function pageFilter(domain: string, property: string, page?: string): string | null {
+  const host = `^https?://(www\\.)?${escapeRe(domain)}`;
+  if (page) return `${host}${escapeRe(page)}$`;
+  return property.startsWith("sc-domain:") && property !== `sc-domain:${domain}` ? `${host}/` : null;
 }
 
 export interface SearchRow {
@@ -193,7 +210,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Search Analytics for a property; cached at the edge (longer once the days have settled). */
 export async function searchAnalytics(env: Env, site: Site, property: string, q: { from: string; to: string; dim?: SearchDim; filters?: SearchFilters; limit?: number }): Promise<SearchRow[]> {
   const filters = [];
-  if (q.filters?.page) filters.push({ dimension: "page", operator: "includingRegex", expression: `^https?://(www\\.)?${escapeRe(site.domain)}${escapeRe(q.filters.page)}$` });
+  const pages = pageFilter(site.domain.toLowerCase(), property, q.filters?.page);
+  if (pages) filters.push({ dimension: "page", operator: "includingRegex", expression: pages });
   if (q.filters?.query) filters.push({ dimension: "query", operator: "equals", expression: q.filters.query });
   const body = {
     startDate: q.from,
