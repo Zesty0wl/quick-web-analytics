@@ -9,7 +9,7 @@ import { Close, Search } from "../components/Icons";
 import { LineChart } from "../components/LineChart";
 import { Seg } from "../components/Section";
 import { addDays, daysBetween, shortDate } from "../dates";
-import { DIMENSION_LABELS, displayValue, duration, METRIC_LABELS, metricValue, whole } from "../format";
+import { dimensionLabel, displayValue, duration, METRIC_LABELS, metricValue, whole } from "../format";
 import { globalParams, withParams, type Navigate } from "../url";
 
 export const DRILL_METRICS = ["visitors", "pageviews", "visit_duration", "bounce_rate", "events"] as const;
@@ -253,7 +253,7 @@ function DimTable({ metric, tab, sites, range, url, navigate, focus }: {
       {q.error ? <p className="error">{(q.error as Error).message}</p> : (
         <Busy busy={busyOf(q)} empty={!q.data}>
           <DrillTable
-            metric={metric} rows={rows} nameLabel={DIMENSION_LABELS[dim]} dim={dim} extraLabel={extraMetric ? METRIC_LABELS[extraMetric] : undefined}
+            metric={metric} rows={rows} nameLabel={dimensionLabel(dim)} dim={dim} extraLabel={extraMetric ? METRIC_LABELS[extraMetric] : undefined}
             showSite={!(combine && canCombine)}
             onRow={(r) => r.site && navigate(siteHref(url, r.site.id, metric, range, focus, [dim, "is", r.name]))}
           />

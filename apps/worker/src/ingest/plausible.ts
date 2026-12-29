@@ -1,11 +1,11 @@
 // Parses the event payload sent by Plausible's tracker (compat layer).
 // Fields: n name, u url, d domain(s), r referrer, p/m props, h hash mode,
 // i interactive, sd scroll depth, e engagement ms, v version, $ revenue (ignored).
+import { MAX_PROP_LEN } from "@qwa/shared";
 import type { RawEvent } from "./types";
 
 const MAX_NAME = 120;
 const MAX_PROPS = 30;
-const MAX_PROP_LEN = 300;
 
 export class PayloadError extends Error {}
 

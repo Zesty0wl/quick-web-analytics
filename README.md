@@ -89,7 +89,7 @@ Then add the snippet to your site. **Admin → Sites → Install** also has a re
 <script defer src="https://analytics.example.com/t.js" data-site="example.com"></script>
 ```
 
-Custom events: `qwa("Signup", { props: { plan: "pro" } })`, or `class="qwa-event-name=Signup"` on any element. Tracker options are listed in the [deployment guide](docs/DEPLOY.md#tracker-options).
+Custom events: `qwa("Signup", { props: { plan: "pro" } })`, or `class="qwa-event-name=Signup"` on any element. Click an event on the dashboard to see the values sent with it. Tracker options are listed in the [deployment guide](docs/DEPLOY.md#tracker-options).
 
 ## How it works
 

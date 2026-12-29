@@ -1,4 +1,5 @@
 // The QWA query spec: used by the dashboard, the API (/api/v1) and MCP tools.
+import { MAX_PROP_LEN } from "./props";
 
 /**
  * Web Vitals measured by the QWA tracker, per page view: 75th percentiles in ms (cls unitless), INP's three parts
@@ -25,8 +26,18 @@ export type SessionDimension = (typeof SESSION_DIMENSIONS)[number];
 /** Web Vitals attribution: the element behind each page view's slowest interaction, its type, and the LCP element. */
 export const VITAL_DIMENSIONS = ["inp_target", "inp_type", "lcp_element"] as const;
 export type VitalDimension = (typeof VITAL_DIMENSIONS)[number];
-export type Dimension = SessionDimension | "page" | "event" | VitalDimension;
-export const DIMENSIONS: Dimension[] = [...SESSION_DIMENSIONS, "page", "event", ...VITAL_DIMENSIONS];
+/** The dimensions with a fixed name. "event_property" lists the names of the properties events were sent with. */
+export type NamedDimension = SessionDimension | "page" | "event" | "event_property" | VitalDimension;
+export const DIMENSIONS: NamedDimension[] = [...SESSION_DIMENSIONS, "page", "event", "event_property", ...VITAL_DIMENSIONS];
+/** The values of one event property, e.g. "prop:plan" for qwa("Signup", { props: { plan: "pro" } }). */
+export type PropDimension = `prop:${string}`;
+export type Dimension = NamedDimension | PropDimension;
+/** The property a "prop:<name>" dimension is about, or null for any other dimension. */
+export const propName = (d: unknown): string | null => (typeof d === "string" && d.startsWith("prop:") ? d.slice(5) : null);
+export function isDimension(d: unknown): d is Dimension {
+  const prop = propName(d);
+  return prop === null ? (DIMENSIONS as unknown[]).includes(d) : prop.length > 0 && prop.length <= MAX_PROP_LEN;
+}
 
 /** "quarter_hour": 15-minute buckets, for ranges of up to 7 days. */
 export type TimeGrain = "quarter_hour" | "hour" | "day" | "week" | "month";
@@ -74,7 +85,7 @@ export interface QueryPerf { duckMs: number; r2Reads: number; r2Kb: number; cach
 /** Which metrics can be computed for a given grouping. */
 export function allowedMetrics(groupBy: GroupBy | null | undefined): readonly Metric[] {
   if (groupBy === "page") return ["visitors", "pageviews", "scroll_depth", "time_on_page", ...VITAL_METRICS];
-  if (groupBy === "event") return ["visitors", "events"];
+  if (groupBy === "event" || groupBy === "event_property" || propName(groupBy) !== null) return ["visitors", "events"];
   if ((VITAL_DIMENSIONS as readonly string[]).includes(groupBy ?? "")) return VITAL_METRICS;
   return METRICS;
 }
@@ -100,7 +111,7 @@ export function validateSpec(input: unknown): QuerySpec {
     const span = since !== undefined && until !== undefined ? (until - since) / 86_400 : (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 + 1;
     if (span > 7) throw new Error("15-minute buckets are limited to 7 days; use hour or a shorter range");
   }
-  if (groupBy !== null && groupBy !== "weekhour" && !TIME_GRAINS.includes(groupBy as TimeGrain) && !DIMENSIONS.includes(groupBy as Dimension)) {
+  if (groupBy !== null && groupBy !== "weekhour" && !TIME_GRAINS.includes(groupBy as TimeGrain) && !isDimension(groupBy)) {
     throw new Error(`unknown groupBy: ${groupBy}`);
   }
   const metrics = Array.isArray(q.metrics) && q.metrics.length ? (q.metrics as string[]) : ["visitors"];
@@ -112,7 +123,8 @@ export function validateSpec(input: unknown): QuerySpec {
   for (const f of filters) {
     if (!Array.isArray(f) || f.length !== 3) throw new Error("filter must be [dimension, op, value]");
     const [dim, op, value] = f;
-    if (!DIMENSIONS.includes(dim as Dimension)) throw new Error(`unknown filter dimension: ${dim}`);
+    if (!isDimension(dim)) throw new Error(`unknown filter dimension: ${dim}`);
+    if (dim === "event_property") throw new Error("filter by one property's values with prop:<name>, e.g. prop:plan");
     if (op !== "is" && op !== "is_not" && op !== "contains") throw new Error(`unknown filter op: ${op}`);
     const values = Array.isArray(value) ? value : [value];
     if (values.length === 0 || values.length > 50 || values.some((v) => typeof v !== "string" || v.length > 500)) {

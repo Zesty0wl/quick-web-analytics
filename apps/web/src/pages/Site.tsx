@@ -14,7 +14,7 @@ const SearchSection = lazy(() => import("./Google").then((m) => ({ default: m.Se
 const SpeedSection = lazy(() => import("./Google").then((m) => ({ default: m.SpeedSection })));
 const Unusual = lazy(() => import("./Unusual").then((m) => ({ default: m.Unusual })));
 import { addDays, comparisonRange, daysBetween, isSameTime, SAME_TIME, GRAIN_LABELS, overviewRange, grainsFor, isWeekend, shortDate, weekday, type Compare, type Period } from "../dates";
-import { compact, describeAnomaly, DIMENSION_LABELS, displayValue, duration, liveUrl, metricValue, METRIC_LABELS, trackerState, whole } from "../format";
+import { compact, describeAnomaly, dimensionLabel, displayValue, duration, liveUrl, metricValue, METRIC_LABELS, trackerState, whole } from "../format";
 import { globalParams, linkHandler, readSiteState, withParams, type Navigate, type SiteState } from "../url";
 
 const TILES: Metric[] = ["visitors", "visits", "pageviews", "views_per_visit", "bounce_rate", "visit_duration", "time_on_page", "scroll_depth", "events"];
@@ -114,7 +114,7 @@ function BreakdownTable({ c, dim, metrics, columns, mono, compare, limit = 10, f
         <table className="table">
           <thead>
             <tr>
-              <th>{DIMENSION_LABELS[dim]}</th>
+              <th>{dimensionLabel(dim)}</th>
               {cols.map((col) => <th key={col.label} className="num">{col.label}</th>)}
               {compare && <th className="num">Change</th>}
             </tr>
@@ -123,7 +123,7 @@ function BreakdownTable({ c, dim, metrics, columns, mono, compare, limit = 10, f
             {b.rows.map((r) => {
               const v = String(r[dim] ?? "");
               return (
-                <tr key={v} className="clickable" onClick={() => c.addFilter([dim, "is", v])} title={`Filter: ${DIMENSION_LABELS[dim]} is ${displayValue(dim, v)}`}>
+                <tr key={v} className="clickable" onClick={() => c.addFilter([dim, "is", v])} title={`Filter: ${dimensionLabel(dim)} is ${displayValue(dim, v)}`}>
                   <BarCell dim={dim} value={v} w={(Number(r[metrics[0]] ?? 0) / max) * 100} mono={mono} domain={c.domain} prefix={prefix?.(v)} />
                   {cols.map((col, i) => <td key={col.label} className={i === 0 ? "num strong" : "num"}>{col.render(r)}</td>)}
                   {compare && <ChangeCell metric={metrics[0]} cur={Number(r[metrics[0]] ?? 0)} prev={b.prevMap.get(v)} stale={b.changesStale} />}
@@ -152,16 +152,16 @@ function AllRows({ c, dim, metrics, mono, onClose }: { c: Ctx; dim: Dimension; m
   const max = Math.max(1, ...rows.map((r) => Number(r[metrics[0]] ?? 0)));
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={DIMENSION_LABELS[dim]} onClick={(e) => e.stopPropagation()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={dimensionLabel(dim)} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <h4 style={{ margin: 0, marginRight: "auto" }}>{DIMENSION_LABELS[dim]}</h4>
+          <h4 style={{ margin: 0, marginRight: "auto" }}>{dimensionLabel(dim)}</h4>
           <div className="search" style={{ maxWidth: 260 }}><Search /><input className="input" autoFocus placeholder="Search" value={text} onChange={(e) => setText(e.target.value)} /></div>
           <button className="btn btn-secondary btn-icon" onClick={onClose} aria-label="Close"><Close /></button>
         </div>
         <div className="scroll">
           <Busy busy={busyOf(q)} empty={rows.length === 0}>
           <table className="table">
-            <thead><tr><th>{DIMENSION_LABELS[dim]}</th>{metrics.map((m) => <th key={m} className="num">{METRIC_LABELS[m]}</th>)}</tr></thead>
+            <thead><tr><th>{dimensionLabel(dim)}</th>{metrics.map((m) => <th key={m} className="num">{METRIC_LABELS[m]}</th>)}</tr></thead>
             <tbody>
               {rows.map((r) => {
                 const v = String(r[dim] ?? "");
@@ -311,12 +311,12 @@ function Detail({ admin, sites, site, state, url, navigate, dates, compare, peri
             const v = Array.isArray(value) ? value.join(", ") : value;
             return (
               <span className="fchip" key={`${dim}-${i}`}>
-                <span className="k">{DIMENSION_LABELS[dim]}</span>
+                <span className="k">{dimensionLabel(dim)}</span>
                 <button className="op" title="Toggle is / is not" onClick={() => setFilters(filters.map((x, j) => (j === i ? [dim, op === "is" ? "is_not" : op === "is_not" ? "is" : op, value] : x)))}>
                   {op === "is" ? "is" : op === "is_not" ? "is not" : "contains"}
                 </button>
                 <span className="v" title={v}>{op === "contains" ? `“${v}”` : displayValue(dim, v)}</span>
-                <button className="x" onClick={() => setFilters(filters.filter((_, j) => j !== i))} aria-label={`Remove ${DIMENSION_LABELS[dim]} filter`}><Close /></button>
+                <button className="x" onClick={() => setFilters(filters.filter((_, j) => j !== i))} aria-label={`Remove ${dimensionLabel(dim)} filter`}><Close /></button>
               </span>
             );
           })}
@@ -529,15 +529,53 @@ function CampaignsSection({ c }: { c: Ctx }) {
   );
 }
 
-function EventsSection({ c }: { c: Ctx }) {
+const EVENT_COLUMNS = [
+  { label: "Total", render: (r: Row) => compact(Number(r.events)) },
+  { label: "Unique visitors", render: (r: Row) => compact(Number(r.visitors)) },
+  { label: "Per visitor", render: (r: Row) => (Number(r.visitors) ? (Number(r.events) / Number(r.visitors)).toFixed(2) : "–") },
+];
+
+/** The details one event was sent with (its properties): pick one to see its values, e.g. what people searched for. */
+function EventDetails({ c, event, enabled }: { c: Ctx; event: string; enabled: boolean }) {
+  const q = useStats(c.site, { ...c.period, metrics: ["events"], groupBy: "event_property", filters: c.filters, limit: 50 }, { enabled });
+  const names = (q.data?.rows ?? []).map((r) => String(r.event_property));
+  const [picked, setPicked] = useState("");
+  const name = names.includes(picked) ? picked : names[0];
   return (
-    <Section id="s-events" title="Events" sub="Custom and automatic events">
-      {(visible) => (
+    <div style={{ marginTop: "var(--space-6)" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: "var(--space-3)" }}>
+        <h5 style={{ margin: 0, marginRight: "auto" }}>Sent with “{event}”</h5>
+        {names.length > 1 && names.length <= 4 && <Seg value={name} options={names.map((n) => ({ id: n, label: n }))} onChange={setPicked} />}
+        {names.length > 4 && (
+          <select className="input" style={{ width: "auto" }} value={name} onChange={(e) => setPicked(e.target.value)} aria-label="Detail to show">
+            {names.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        )}
+      </div>
+      {q.error ? <p className="error">{(q.error as Error).message}</p> : (
+        <Busy busy={busyOf(q)} empty={!q.data} minHeight={80}>
+          {name !== undefined
+            ? <BreakdownTable key={name} c={c} dim={`prop:${name}`} enabled={enabled} compare metrics={["events", "visitors"]} columns={EVENT_COLUMNS} />
+            : q.data && <p className="muted">No details were sent with this event. Add some with qwa("{event}", {"{ props: { plan: \"pro\" } }"}).</p>}
+        </Busy>
+      )}
+    </div>
+  );
+}
+
+function EventsSection({ c }: { c: Ctx }) {
+  // Filtered to one event (clicking its row does that): show what was sent with it.
+  const filter = c.filters.find(([d, op]) => d === "event" && op === "is")?.[2];
+  const event = Array.isArray(filter) ? (filter.length === 1 ? filter[0] : undefined) : filter;
+  return (
+    <Section id="s-events" title="Events" sub={event === undefined ? "Click one to see the details sent with it" : "Custom and automatic events"}>
+      {(visible) => (<>
         <BreakdownTable c={c} dim="event" mono enabled={visible} compare limit={12} metrics={["events", "visitors"]}
           empty='No events in this period. Send them with qwa("Name") or a qwa-event-name class.'
           prefix={(v) => <span className={AUTO_EVENTS.has(v) ? "tag tag-neutral" : "tag tag-accent"} style={{ order: 2 }}>{AUTO_EVENTS.has(v) ? "Auto" : "Custom"}</span>}
-          columns={[{ label: "Total", render: (r) => compact(Number(r.events)) }, { label: "Unique visitors", render: (r) => compact(Number(r.visitors)) }, { label: "Per visitor", render: (r) => (Number(r.visitors) ? (Number(r.events) / Number(r.visitors)).toFixed(2) : "–") }]} />
-      )}
+          columns={EVENT_COLUMNS} />
+        {event !== undefined && <EventDetails key={event} c={c} event={event} enabled={visible} />}
+      </>)}
     </Section>
   );
 }
@@ -554,7 +592,7 @@ function TechCell({ c, dim, title, enabled }: { c: Ctx; dim: Dimension; title: s
         const v = Number(r.visitors ?? 0);
         const name = String(r[dim] ?? "");
         return (
-          <div key={name} className="techrow" onClick={() => c.addFilter([dim, "is", name])} title={`Filter: ${DIMENSION_LABELS[dim]} is ${displayValue(dim, name)}`}>
+          <div key={name} className="techrow" onClick={() => c.addFilter([dim, "is", name])} title={`Filter: ${dimensionLabel(dim)} is ${displayValue(dim, name)}`}>
             <div className="t"><span className="nmv">{displayValue(dim, name)}</span><span className="muted" style={{ marginLeft: "auto" }}>{compact(v)}</span><span style={{ fontWeight: 700, width: 48, textAlign: "right" }}>{((v / total) * 100).toFixed(0)}%</span></div>
             <div className="track"><div style={{ width: `${(v / max) * 100}%`, background: i === 0 ? "var(--color-accent)" : "var(--color-text)" }} /></div>
           </div>

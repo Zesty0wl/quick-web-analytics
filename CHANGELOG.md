@@ -34,6 +34,10 @@ All notable changes to Quick Web Analytics. Dates are UTC. Database changes ship
 
 ### Added
 
+- **See the details sent with an event.** Click an event on a site's page and the Events section shows what was sent with it: the terms people searched for, the files they downloaded, the plan they signed up to. These properties were always stored, but nothing showed them, so details already recorded appear too, imported ones included.
+  - **Values:** if an event has several properties, pick one. Each value has its total, unique visitors and change, and *Show all* is searchable. Click a value to filter the whole page to it, for example to see which countries searched for a term.
+  - **API:** group by `event_property` for the property names, or `prop:<name>` for one property's values (for example `prop:plan`). `prop:<name>` also works as a filter; beside an `event` filter, it's about that same event.
+  - **Agents:** the MCP `breakdown` tool has the `event_property` dimension and a `property` argument, and filters accept `prop:<name>`.
 - **More date ranges: 24H and All.** The range picker is now Today · 24H · 7D · 30D · 90D · 12M · All.
   - **24H:** the last 24 whole hours (this hour so far included), compared with the 24 hours before. It moves on each hour in an open tab. On the overview it totals that window for every site, as Today does for the day.
   - **All:** from a site's first day with traffic (imported history included), or on the overview from the earliest of your sites'. Reports can now span up to about 10 years (was 800 days).

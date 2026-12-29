@@ -136,7 +136,7 @@ cd ../..
 | `data-no-outbound`, `data-no-downloads` | Turn off automatic outbound-link and file-download events |
 | `data-api="https://…/e"` | Send events somewhere else, e.g. through a first-party proxy |
 | `data-local` | Also track on `localhost` (off by default) |
-| `qwa("Signup", { props: { plan: "pro" } })` | Custom event with properties |
+| `qwa("Signup", { props: { plan: "pro" } })` | Custom event with properties. Click the event on the site's page to see their values. Don't send personal data in them. |
 | `class="qwa-event-name=Signup qwa-event-plan=pro"` | Custom event on click, no JavaScript needed |
 | `localStorage.qwa_ignore = "true"` | Stop tracking yourself in that browser |
 

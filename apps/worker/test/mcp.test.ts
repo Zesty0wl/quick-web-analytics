@@ -66,9 +66,11 @@ describe("siteUrl", () => {
 describe("parseFilters", () => {
   it("turns objects into query filters, defaulting op to is", () => {
     expect(parseFilters([{ dimension: "device", value: "Desktop" }, { dimension: "page", op: "contains", value: "/blog" }])).toEqual([["device", "is", "Desktop"], ["page", "contains", "/blog"]]);
+    expect(parseFilters([{ dimension: "prop:plan", value: "pro" }])).toEqual([["prop:plan", "is", "pro"]]);
   });
   it("rejects unknown dimensions", () => {
     expect(() => parseFilters([{ dimension: "colour", value: "red" }])).toThrow(/unknown filter dimension/);
+    expect(() => parseFilters([{ dimension: "event_property", value: "plan" }])).toThrow(/prop:<name>/);
   });
 });
 

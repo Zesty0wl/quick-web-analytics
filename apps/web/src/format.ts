@@ -1,4 +1,4 @@
-import type { Dimension, Metric } from "@qwa/shared";
+import { propName, type Dimension, type Metric, type NamedDimension } from "@qwa/shared";
 
 const compactFmt = new Intl.NumberFormat("en-GB", { notation: "compact", maximumFractionDigits: 1 });
 const wholeFmt = new Intl.NumberFormat("en-GB");
@@ -62,14 +62,16 @@ export const METRIC_LABELS: Record<Metric, string> = {
   measured_views: "Measured views",
 };
 
-export const DIMENSION_LABELS: Record<Dimension, string> = {
+const DIMENSION_LABELS: Record<NamedDimension, string> = {
   source: "Source", channel: "Channel", referrer: "Referrer",
   utm_source: "UTM source", utm_medium: "UTM medium", utm_campaign: "UTM campaign", utm_content: "UTM content", utm_term: "UTM term",
   country: "Country", region: "Region", city: "City",
   browser: "Browser", browser_version: "Browser version", os: "OS", os_version: "OS version", device: "Device",
-  entry_page: "Entry page", exit_page: "Exit page", hostname: "Hostname", page: "Page", event: "Event",
+  entry_page: "Entry page", exit_page: "Exit page", hostname: "Hostname", page: "Page", event: "Event", event_property: "Event property",
   inp_target: "Slow interaction on", inp_type: "Interaction", lcp_element: "LCP element",
 };
+/** What to call a dimension: event properties go by the name they were sent with. */
+export const dimensionLabel = (d: Dimension): string => propName(d) ?? DIMENSION_LABELS[d as NamedDimension] ?? d;
 
 /** For these metrics a decrease is good news. */
 export const LOWER_IS_BETTER = new Set<Metric>(["bounce_rate", "inp", "lcp", "cls", "ttfb", "fcp", "inp_delay", "inp_processing", "inp_presentation"]);
@@ -117,6 +119,7 @@ export function liveUrl(dim: Dimension, value: string, siteDomain: string): stri
   }
   if (dim === "hostname") return `https://${value}`;
   if (dim === "referrer") return `https://${value}`;
+  if (propName(dim) !== null) return /^https?:\/\/\S+$/i.test(value) ? value : null;
   if (dim === "source" && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(value)) return `https://${value}`;
   return null;
 }

@@ -5,7 +5,7 @@
 // Unique visitors are added across pieces too. Visitor hashes change every UTC day, so the sum over days is the count
 // over the range, except that a visitor active either side of a local midnight that isn't a UTC midnight is counted
 // in both local days. This is the same definition the all-sites overview's daily totals use.
-import { SESSION_DIMENSIONS, TRAFFIC_METRICS, type Filter, type GroupBy, type Metric, type QuerySpec, type SessionDimension } from "./query";
+import { SESSION_DIMENSIONS, TRAFFIC_METRICS, propName, type Filter, type GroupBy, type Metric, type QuerySpec, type SessionDimension } from "./query";
 
 /** Sums behind the ratio metrics. Internal: accepted by the query worker, never by the public API. */
 export const RAW_METRICS = ["bounces", "duration_sum", "session_pageviews", "engaged_ms", "engaged_visitors", "scroll_sum", "scroll_n"] as const;
@@ -36,14 +36,16 @@ const NEEDS: Partial<Record<Metric, Component[]>> = {
 };
 
 const isSessionDim = (d: unknown): d is SessionDimension => (SESSION_DIMENSIONS as readonly string[]).includes(d as string);
+/** Dimensions of the events table: counts of events and of the visitors who sent them. */
+const isEventDim = (d: unknown) => d === "event" || d === "event_property" || propName(d) !== null;
 const TIME_KEYS = ["quarter_hour", "hour", "day", "week", "month"];
 export const isTimeKey = (g: GroupBy | null | undefined) => TIME_KEYS.includes(g ?? "");
 
 /** Can this report be computed in pieces and added up? Everything except Web Vitals. */
 export function canSplit(spec: QuerySpec): boolean {
   if (!spec.metrics.every((m) => (TRAFFIC_METRICS as string[]).includes(m))) return false;
-  if (spec.groupBy && !isTimeKey(spec.groupBy) && spec.groupBy !== "weekhour" && spec.groupBy !== "page" && spec.groupBy !== "event" && !isSessionDim(spec.groupBy)) return false;
-  return (spec.filters ?? []).every(([d]) => d === "page" || d === "event" || isSessionDim(d));
+  if (spec.groupBy && !isTimeKey(spec.groupBy) && spec.groupBy !== "weekhour" && spec.groupBy !== "page" && !isEventDim(spec.groupBy) && !isSessionDim(spec.groupBy)) return false;
+  return (spec.filters ?? []).every(([d]) => d === "page" || isEventDim(d) || isSessionDim(d));
 }
 
 /** The components a report's metrics are built from: the one its rows are ranked by first. */

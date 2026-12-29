@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { DIMENSIONS, validateSpec, type Dimension, type QuerySpec } from "@qwa/shared";
+import { isDimension, validateSpec, type QuerySpec } from "@qwa/shared";
 import { joinRows, type BreakdownRow } from "./breakdown";
 import { AuthError, canViewSite, currentUser, forgetUsers, visibleSiteIds, type User } from "./auth";
 import type { Env, Site } from "./env";
@@ -226,8 +226,8 @@ api.post("/breakdown", async (c) => {
     metrics?: unknown; groupBy?: unknown; filters?: unknown; limit?: unknown; sites?: unknown;
   }>().catch(() => null);
   if (!body) return c.json({ error: "expected a JSON body" }, 400);
-  if (!DIMENSIONS.includes(body.groupBy as Dimension)) return c.json({ error: "groupBy must be a dimension" }, 400);
-  const dim = body.groupBy as Dimension;
+  if (!isDimension(body.groupBy)) return c.json({ error: "groupBy must be a dimension" }, 400);
+  const dim = body.groupBy;
   const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 300);
   let cur: QuerySpec, prev: QuerySpec;
   try {

@@ -80,6 +80,8 @@ The dashboard sends a small JSON query spec (`packages/shared/src/query.ts`), fo
 
 The query Worker turns it into DuckDB SQL (`apps/query/src/sql.ts`) and runs it in DuckDB-WASM.
 
+**Event properties** (`qwa("Signup", { props: { plan: "pro" } })`) are stored with each custom event as the text of a flat JSON object of strings. `"groupBy": "event_property"` lists the property names, `"groupBy": "prop:plan"` one property's values, and `["prop:plan", "is", "pro"]` filters by one. The DuckDB build for Workers has no JSON extension, so these match the text with regular expressions (`packages/shared/src/props.ts` explains why that's exact). They read the events, not the daily summaries, so they run only when someone opens an event.
+
 **Reading from R2:**
 - R2 reads go through the binding. DuckDB's HTTP reads are intercepted and served from R2.
 - **Small files are loaded whole, in parallel, before a batch runs.** DuckDB asks for a Parquet file as many small byte ranges, one at a time, which made a cold start slow (about 200 reads in sequence for a 30-day page). Files up to 2 MB that DuckDB hasn't read yet are fetched whole, six at a time, up to 8 MB per call, and their ranges served from memory. Larger files are still read by range.

@@ -5,8 +5,8 @@
 // semi-joins. "vitals" isn't stored: it's one row per page view (pv) built from the engagement rows that carry Web
 // Vitals, keeping each page view's latest report.
 import {
-  COLUMNS, SESSION_DIMENSIONS, VITAL_DIMENSIONS,
-  type Dimension, type Filter, type InternalSpec, type Metric, type RawMetric, type SessionDimension, type TableName, type VitalDimension,
+  COLUMNS, SESSION_DIMENSIONS, VITAL_DIMENSIONS, encodeJsonText, propName,
+  type Filter, type InternalSpec, type Metric, type RawMetric, type SessionDimension, type TableName, type VitalDimension,
 } from "@qwa/shared";
 import { localTimeSql } from "./tz";
 
@@ -46,12 +46,30 @@ function cond(col: string, op: Filter[1], value: Filter[2]): string {
   return op === "is" ? `${col} IN (${list})` : `${col} NOT IN (${list})`;
 }
 
-const DIM_COLUMN: Record<Dimension, string> = Object.fromEntries([
+/** The column each dimension is stored in (event properties share one: see propsText). */
+const DIM_COLUMN: Record<string, string> = Object.fromEntries([
   ...SESSION_DIMENSIONS.map((d) => [d, d]),
   ["page", "path"],
   ["event", "name"],
   ...VITAL_DIMENSIONS.map((d) => [d, d]),
-]) as Record<Dimension, string>;
+]);
+
+// Event properties are matched in the stored JSON text (see @qwa/shared props.ts). ClickHouse's JSON writes / as \/, so
+// history imported from Plausible is brought into line with JSON.stringify's first.
+const propsText = (t: string) => `replace(${t}.props, '\\/', '/')`;
+const JSON_CHARS = String.raw`(?:[^"\\]|\\.)`;
+/** The pattern for one property, capturing its value (still JSON-escaped). */
+const propPattern = (name: string) => `[{,]"${encodeJsonText(name).replace(/[!-/:-@[-`{-~]/g, "\\$&")}":"(${JSON_CHARS}*)"`;
+const hasProp = (t: string, name: string) => `regexp_matches(${propsText(t)}, ${quote(propPattern(name))})`;
+const propValue = (t: string, name: string) => `regexp_extract(${propsText(t)}, ${quote(propPattern(name))}, 1)`;
+/** A join giving each event a row per property it was sent with, named p.k. */
+const joinPropNames = (t: string) => `CROSS JOIN unnest(regexp_extract_all(${propsText(t)}, ${quote(`[{,]"(${JSON_CHARS}+)":"`)}, 1)) AS p(k)`;
+/** A filter on a property's value. An event without the property is never "is" or "contains", and always "is not". */
+function propCond(t: string, name: string, op: Filter[1], value: Filter[2]): string {
+  const encoded = Array.isArray(value) ? value.map(encodeJsonText) : encodeJsonText(value);
+  const c = cond(propValue(t, name), op, encoded);
+  return op === "is_not" ? `(NOT ${hasProp(t, name)} OR ${c})` : `(${hasProp(t, name)} AND ${c})`;
+}
 
 /** One row per page view with Web Vitals: the latest report for each (session, pv). */
 const VITALS_SOURCE = `SELECT session, any_value(visitor) AS visitor, pv, max(ts) AS ts, arg_max(path, ts) AS path,
@@ -85,7 +103,10 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
   const sessionFilters = filters.filter(([d]) => isSessionDim(d));
   const pageFilters = filters.filter(([d]) => d === "page");
   const eventFilters = filters.filter(([d]) => d === "event");
+  const propFilters = filters.flatMap(([d, op, v]) => (propName(d) === null ? [] : [{ name: propName(d)!, op, v }]));
   const vitalFilters = filters.filter(([d]) => isVitalDim(d));
+  // With an event filter, a property filter is about that event: "Signup" with plan "pro", not any event with that plan.
+  const sameEvent = eventFilters.filter(([, op]) => op !== "is_not").map(([, op, v]) => ` AND ${cond("c.name", op, v)}`).join("");
 
   /** WHERE clauses for a CTE over `table` (aliased t). */
   function whereFor(table: Family): string[] {
@@ -111,6 +132,17 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
         w.push(op === "is_not" ? `t.session NOT IN (${inner})` : `t.session IN (${inner})`);
       }
     }
+    for (const { name, op, v } of propFilters) {
+      if (table === "custom") {
+        w.push(propCond("t", name, op, v));
+      } else {
+        const inner = `SELECT session FROM src_custom c WHERE c.ts >= ${from - 86_400} AND c.ts < ${to + 86_400} AND ${propCond("c", name, op === "is_not" ? "is" : op, v)}${sameEvent}`;
+        w.push(op === "is_not" ? `t.session NOT IN (${inner})` : `t.session IN (${inner})`);
+      }
+    }
+    // Grouping by a property only counts the events sent with it.
+    const grouped = propName(groupBy);
+    if (table === "custom" && grouped !== null) w.push(hasProp("t", grouped));
     for (const [d, op, v] of vitalFilters) {
       if (table === "vitals") {
         w.push(cond(`t.${DIM_COLUMN[d]}`, op, v));
@@ -145,6 +177,9 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
       if (table === "sessions") return { expr: `t.${groupBy}`, join: "" };
       return { expr: `s.${groupBy}`, join: `JOIN (${sessionsForJoin}) s ON s.session = t.session` };
     }
+    if (groupBy === "event_property") return { expr: "p.k", join: joinPropNames("t") };
+    const prop = propName(groupBy);
+    if (prop !== null) return { expr: propValue("t", prop), join: "" };
     return { expr: `t.${DIM_COLUMN[groupBy]}`, join: "" };
   }
 
@@ -156,7 +191,7 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
     ctes.set(table, c);
   };
 
-  const visitorsTable: Family = groupBy === "page" ? "pageviews" : groupBy === "event" ? "custom" : "sessions";
+  const visitorsTable: Family = groupBy === "page" ? "pageviews" : groupBy === "event" || groupBy === "event_property" || propName(groupBy) !== null ? "custom" : "sessions";
   const metricSql: Record<Metric | RawMetric, () => void> = {
     visitors: () => add(visitorsTable, `${distinct("t.visitor")} AS visitors`),
     visits: () => add("sessions", "COUNT(*) AS visits"),
@@ -191,7 +226,7 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
   const used = new Set<Family>([...ctes.keys()]);
   for (const f of filters) {
     if (f[0] === "page") used.add("pageviews");
-    if (f[0] === "event") used.add("custom");
+    if (f[0] === "event" || propName(f[0]) !== null) used.add("custom");
     if (isSessionDim(f[0])) used.add("sessions");
     if (isVitalDim(f[0])) used.add("vitals");
   }
@@ -228,7 +263,7 @@ export function buildSql(input: SqlInput): { sql: string; key: string | null } {
     sql = `SELECT d, k AS ${groupBy}, ${cols.join(", ")} FROM m_${main}${joins} QUALIFY row_number() OVER (PARTITION BY d ORDER BY ${spec.metrics[0]} DESC NULLS LAST, k) <= ${perDay} ORDER BY d, ${spec.metrics[0]} DESC NULLS LAST, k`;
     return { sql: `WITH ${withs.join(",\n")}\n${sql}`, key: "perday" };
   } else {
-    const keyCol = groupBy;
+    const keyCol = propName(groupBy) === null ? groupBy : `"${groupBy.replace(/"/g, '""')}"`;
     const joins = rest.map((t) => ` LEFT JOIN m_${t} USING (k)`).join("");
     const isTime = groupBy === "day" || groupBy === "hour" || groupBy === "quarter_hour" || groupBy === "week" || groupBy === "month" || groupBy === "weekhour";
     const sortMetric = spec.metrics[0];

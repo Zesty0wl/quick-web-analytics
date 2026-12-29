@@ -3,7 +3,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { init, DuckDB } from "@ducklings/workers";
 import wasmModule from "@ducklings/workers/wasm/duckdb-workers.wasm";
-import { keyRange, TABLES, tablePrefix, type InternalSpec, type QueryPerf, type QueryResult, type TableName } from "@qwa/shared";
+import { decodeJsonText, keyRange, propName, TABLES, tablePrefix, type InternalSpec, type QueryPerf, type QueryResult, type TableName } from "@qwa/shared";
 type QuerySpec = InternalSpec;
 import { buildSql } from "./sql";
 import { ResultCache } from "./cache";
@@ -445,7 +445,9 @@ export class QueryService extends WorkerEntrypoint<Env> {
     };
 
     let rows = raw.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, num(v)]))) as Record<string, string | number | null>[];
-    if (key === "hour" || key === "quarter_hour") {
+    if (key && (key === "event_property" || propName(key) !== null)) {
+      rows = rows.map((r) => ({ ...r, [key]: decodeJsonText(String(r[key] ?? "")) }));
+    } else if (key === "hour" || key === "quarter_hour") {
       rows = fillBuckets(rows, spec, key, timezone, from, to);
     } else if (key === "perday") {
       rows = rows.map(({ d, ...r }) => ({ day: dayLabel(Number(d)), ...r }));

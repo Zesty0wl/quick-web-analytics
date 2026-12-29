@@ -4,7 +4,7 @@
 // JSON, no server-sent stream). Auth: a personal access token (`Authorization: Bearer qwa_pat_…`, see tokens.ts),
 // optionally limited to some sites. Tools call the dashboard's own API routes as the token's user, so the numbers
 // always match the dashboard and the same site permissions apply.
-import { DIMENSIONS, METRICS, TRAFFIC_METRICS, VITAL_DIMENSIONS, allowedMetrics, type Dimension, type Metric } from "@qwa/shared";
+import { DIMENSIONS, METRICS, TRAFFIC_METRICS, VITAL_DIMENSIONS, allowedMetrics, isDimension, propName, type Dimension, type Metric } from "@qwa/shared";
 import { api, INTERNAL_USER } from "./api";
 import { visibleSiteIds } from "./auth";
 import type { Env, Site } from "./env";
@@ -157,6 +157,9 @@ export function resolvePeriod(site: Site, args: Json): Period {
 
 type Filter = [Dimension, "is" | "is_not" | "contains", string | string[]];
 
+/** What a filter can be on: "event_property" lists names, so it has no values to filter by (prop:<name> does). */
+const FILTER_DIMENSIONS = DIMENSIONS.filter((d) => d !== "event_property");
+
 export function parseFilters(raw: unknown): Filter[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new ToolError("filters must be a list of { dimension, op, value }");
@@ -164,7 +167,7 @@ export function parseFilters(raw: unknown): Filter[] {
     const o = (f ?? {}) as Json;
     const dim = String(o.dimension ?? "") as Dimension;
     const op = String(o.op ?? "is") as Filter[1];
-    if (!DIMENSIONS.includes(dim)) throw new ToolError(`unknown filter dimension "${dim}"; use one of ${DIMENSIONS.join(", ")}`);
+    if (!isDimension(dim) || dim === "event_property") throw new ToolError(`unknown filter dimension "${dim}"; use one of ${FILTER_DIMENSIONS.join(", ")}, or prop:<name> for an event property`);
     if (op !== "is" && op !== "is_not" && op !== "contains") throw new ToolError(`filter op must be is, is_not or contains`);
     const value = Array.isArray(o.value) ? o.value.map(String) : String(o.value ?? "");
     return [dim, op, value];
@@ -278,11 +281,11 @@ const periodProps = {
 };
 const filtersProp = {
   type: "array",
-  description: "Narrow the data, e.g. [{ dimension: 'device', op: 'is', value: 'Desktop' }] or [{ dimension: 'page', op: 'contains', value: '/blog' }]. Device values: Desktop, Mobile, Tablet. Countries: ISO codes (GB, US).",
+  description: "Narrow the data, e.g. [{ dimension: 'device', op: 'is', value: 'Desktop' }] or [{ dimension: 'page', op: 'contains', value: '/blog' }]. Device values: Desktop, Mobile, Tablet. Countries: ISO codes (GB, US). Event properties: dimension 'prop:<name>', e.g. { dimension: 'prop:plan', value: 'pro' }.",
   items: {
     type: "object",
     properties: {
-      dimension: { type: "string", enum: DIMENSIONS },
+      dimension: { type: "string", description: `One of ${FILTER_DIMENSIONS.join(", ")}, or prop:<name> for an event property.` },
       op: { type: "string", enum: ["is", "is_not", "contains"], description: "Default is." },
       value: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
     },
@@ -351,13 +354,14 @@ const TOOLS: Tool[] = [
     name: "breakdown",
     title: "Breakdown",
     description:
-      "Top values of a dimension, e.g. most visited pages, entry pages, sources, channels, countries, devices, browsers or custom events, with change against the comparison period. Use filters to narrow (e.g. device is Desktop).",
+      "Top values of a dimension, e.g. most visited pages, entry pages, sources, channels, countries, devices, browsers or custom events, with change against the comparison period. Use filters to narrow (e.g. device is Desktop). To see what an event was sent with (e.g. the terms people searched for), filter to the event and use dimension event_property: it lists the property names; add property to list that one's values.",
     inputSchema: {
       type: "object",
       properties: {
         site: siteProp,
-        dimension: { type: "string", enum: DIMENSIONS, description: "What to break down by. page = pages viewed; entry_page / exit_page = where visits started or ended; event = custom and automatic events." },
-        metrics: { type: "array", items: { type: "string", enum: METRICS }, description: "Defaults depend on the dimension. The first metric sorts the list. Pages support visitors, pageviews, scroll_depth, time_on_page; events support visitors, events." },
+        dimension: { type: "string", enum: DIMENSIONS, description: "What to break down by. page = pages viewed; entry_page / exit_page = where visits started or ended; event = custom and automatic events; event_property = the details events were sent with." },
+        property: { type: "string", description: "With dimension event_property: list this property's values, e.g. query. Leave it out to list the property names." },
+        metrics: { type: "array", items: { type: "string", enum: METRICS }, description: "Defaults depend on the dimension. The first metric sorts the list. Pages support visitors, pageviews, scroll_depth, time_on_page; events and their properties support visitors, events." },
         ...periodProps,
         filters: filtersProp,
         limit: { type: "integer", minimum: 1, maximum: 100, description: "How many rows (default 20)." },
@@ -369,12 +373,14 @@ const TOOLS: Tool[] = [
       const site = await resolveSite(c, args.site);
       const p = resolvePeriod(site, args);
       const filters = parseFilters(args.filters);
-      const dim = String(args.dimension) as Dimension;
-      if (!DIMENSIONS.includes(dim)) throw new ToolError(`dimension must be one of ${DIMENSIONS.join(", ")}`);
+      const property = typeof args.property === "string" ? args.property.trim() : "";
+      const dim = (args.dimension === "event_property" && property ? `prop:${property}` : String(args.dimension)) as Dimension;
+      if (!isDimension(dim)) throw new ToolError(`dimension must be one of ${DIMENSIONS.join(", ")}`);
+      const prop = propName(dim);
       const allowed = allowedMetrics(dim);
       const defaults: Metric[] =
         dim === "page" ? ["visitors", "pageviews", "time_on_page", "scroll_depth"]
-        : dim === "event" ? ["events", "visitors"]
+        : dim === "event" || dim === "event_property" || prop !== null ? ["events", "visitors"]
         : (VITAL_DIMENSIONS as readonly string[]).includes(dim) ? ["measured_views", "inp", "lcp"]
         : ["visitors", "visits", "bounce_rate", "visit_duration"];
       const metrics = (Array.isArray(args.metrics) && args.metrics.length ? (args.metrics as Metric[]) : defaults).filter((m) => allowed.includes(m));
@@ -387,7 +393,7 @@ const TOOLS: Tool[] = [
       const before = new Map(prev.rows.map((r) => [String(r[dim] ?? ""), r[metrics[0]]]));
       const rows = cur.rows.map((r) => [String(r[dim] ?? "") || "(none)", ...metrics.map((m) => fmt(m, r[m])), change(r[metrics[0]], before.get(String(r[dim] ?? "")))]);
       return {
-        text: `**${site.domain}** · top ${dim.replace("_", " ")} · ${p.label}${describeFilters(filters)}\n\n${rows.length ? table([dim, ...metrics.map((m) => LABEL[m]), `${LABEL[metrics[0]]} change`], rows) : "No data for this period."}\n\nDashboard: ${link(c, site, p, filterParam(filters))}`,
+        text: `**${site.domain}** · top ${prop === null ? dim.replace("_", " ") : `values of ${prop}`} · ${p.label}${describeFilters(filters)}\n\n${rows.length ? table([prop ?? dim, ...metrics.map((m) => LABEL[m]), `${LABEL[metrics[0]]} change`], rows) : "No data for this period."}\n\nDashboard: ${link(c, site, p, filterParam(filters))}`,
         data: { site: site.domain, period: p, dimension: dim, metrics, rows: cur.rows.map((r) => ({ ...r, previous: before.get(String(r[dim] ?? "")) ?? null })) },
       };
     },

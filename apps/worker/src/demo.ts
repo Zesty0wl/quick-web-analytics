@@ -26,7 +26,8 @@ interface Profile {
   weekend: number;
   bounce: number;
   pages: [string, number][];
-  events: [string, number, Record<string, string>?][];
+  /** Name, rate, and the details sent with it (a list: one picked each time, the first most often). */
+  events: [string, number, (Record<string, string> | Record<string, string>[])?][];
   countries?: [string, number][];
   /** Days ago with a traffic spike (e.g. a launch or a link from a big site), and its size. */
   spikes?: [number, number][];
@@ -42,7 +43,7 @@ export const DEMO_SITES: Profile[] = [
   {
     domain: "docs.acme.example", timezone: "America/New_York", base: 820, growth: 0.3, weekend: 0.45, bounce: 0.31,
     pages: [["/", 12], ["/getting-started", 18], ["/api", 14], ["/api/authentication", 9], ["/api/webhooks", 7], ["/guides/deploy", 8], ["/guides/migrate", 6], ["/sdk/javascript", 7], ["/sdk/python", 6], ["/faq", 5], ["/changelog", 4]],
-    events: [["Search", 0.18], ["Copy Code", 0.14], ["Feedback", 0.02, { helpful: "yes" }], ["404", 0.012]],
+    events: [["Search", 0.18, [{ query: "install", results: "12" }, { query: "authentication", results: "7" }, { query: "rate limits", results: "4" }, { query: "\"exact phrase\"", results: "1" }, { query: "graphql", results: "0" }]], ["Copy Code", 0.14, [{ language: "bash" }, { language: "typescript" }, { language: "python" }]], ["Feedback", 0.02, { helpful: "yes" }], ["404", 0.012]],
   },
   {
     domain: "recipes.example", timezone: "America/Los_Angeles", base: 560, growth: 0.15, weekend: 1.35, bounce: 0.58,
@@ -53,7 +54,7 @@ export const DEMO_SITES: Profile[] = [
   {
     domain: "northwind-coffee.example", timezone: "Europe/Berlin", base: 380, growth: 0.2, weekend: 1.1, bounce: 0.47,
     pages: [["/", 26], ["/shop", 18], ["/shop/espresso-blend", 9], ["/shop/filter-roast", 7], ["/subscriptions", 8], ["/cafes", 7], ["/cafes/berlin", 5], ["/about", 3], ["/cart", 6], ["/checkout", 3]],
-    events: [["Add to Cart", 0.09, { product: "Espresso Blend" }], ["Checkout Started", 0.035], ["Purchase", 0.018, { value: "24.00" }]],
+    events: [["Add to Cart", 0.09, [{ product: "Espresso Blend" }, { product: "Decaf Colombia" }, { product: "Pour-over Kit" }]], ["Checkout Started", 0.035], ["Purchase", 0.018, { value: "24.00" }]],
     countries: [["DE", 40], ["AT", 8], ["CH", 7], ["NL", 6], ["GB", 6], ["US", 6], ["FR", 5], ["PL", 4], ["DK", 3], ["SE", 3], ["BE", 3], ["IT", 3], ["ES", 2]],
   },
   {
@@ -201,7 +202,7 @@ function makeSession(p: Profile, r: Rand, start: number, visitor: number): GenSe
   for (const [name, rate, props] of p.events) {
     if (r() < rate * (bounce ? 0.4 : 1.6)) {
       const v = views[Math.floor(r() * views.length)];
-      events.push({ ts: v.ts + Math.round(v.dwell * r()), name, path: name === "404" ? "/old-page" : v.path, props: props ? JSON.stringify(props) : "" });
+      events.push({ ts: v.ts + Math.round(v.dwell * r()), name, path: name === "404" ? "/old-page" : v.path, props: props ? JSON.stringify(Array.isArray(props) ? props[Math.floor(r() ** 2 * props.length)] : props) : "" });
     }
   }
   return { attrs, visitor, session: id53(r), start, views, events };
